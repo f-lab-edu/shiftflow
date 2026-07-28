@@ -19,3 +19,7 @@ spring:
     init:
       mode: always
 
+jwt:
+  secret: "/1ZBsohPQPnvuSBWLxJZXL0OtL/dvB1XnC36L1osaSkwSaqFkaaW3a3AV/Vj2Vazy/Y7uPxs+FpuB00Et7FFYA=="
+  access-token-expiration: 3600000 # 1시간 (밀리초)
+
