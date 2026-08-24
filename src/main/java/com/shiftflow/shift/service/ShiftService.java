@@ -13,7 +13,7 @@ import com.shiftflow.shift.dto.ShiftResponse;
 import com.shiftflow.shift.entity.Shift;
 import com.shiftflow.shift.repository.ShiftRepository;
 import com.shiftflow.workplace.entity.Workplace;
-import com.shiftflow.workplace.repository.WorkplaceRepository;
+import com.shiftflow.workplace.service.WorkplaceService;
 
 import lombok.RequiredArgsConstructor;
 
@@ -22,12 +22,11 @@ import lombok.RequiredArgsConstructor;
 public class ShiftService {
 
     private final ShiftRepository shiftRepository;
-    private final WorkplaceRepository workplaceRepository;
+    private final WorkplaceService workplaceService;
 
     @Transactional
     public ShiftResponse createShift(ShiftCreateRequest request) {
-        Workplace workplace = workplaceRepository.findById(request.workplaceId())
-                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 근무지입니다."));
+        Workplace workplace = workplaceService.getWorkplaceEntity(request.workplaceId());
 
         // TODO: 시간대가 부분적으로 겹치는 경우까지 막으려면 QueryDSL로 겹침 판정 쿼리가 필요함 - 추후 고도화 예정
         boolean isDuplicate = shiftRepository.existsByWorkplaceIdAndShiftDateAndStartTimeAndEndTime(
@@ -59,5 +58,12 @@ public class ShiftService {
         return shifts.stream()
                 .map(ShiftResponse::from)
                 .toList();
+    }
+
+    // Shift Entity를 그대로 반환하는 내부용 메서드 (다른 도메인 서비스에서 사용)
+    @Transactional(readOnly = true)
+    public Shift getShiftEntity(Long shiftId) {
+        return shiftRepository.findById(shiftId)
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 근무입니다."));
     }
 }

@@ -64,4 +64,11 @@ public class UserService {
         String accessToken = jwtProvider.createAccessToken(user.getId(), user.getRole());
         return new LoginResponse(accessToken);
     }
+
+    // User Entity를 그대로 반환하는 내부용 메서드 (다른 도메인 서비스에서 사용)
+    @Transactional(readOnly = true)
+    public User getUserEntity(Long userId) {
+        return userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 사용자입니다."));
+    }
 }
