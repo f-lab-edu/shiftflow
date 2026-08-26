@@ -10,4 +10,6 @@ import com.shiftflow.application.entity.ApplicationStatus;
 public interface ApplicationRepository extends JpaRepository<Application, Long> {
 
     boolean existsByUserIdAndShiftIdAndStatusIn(Long userId, Long shiftId, List<ApplicationStatus> statuses);
+
+    List<Application> findAllByUserId(Long userId);
 }

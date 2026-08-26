@@ -10,6 +10,9 @@ import com.shiftflow.application.dto.ApplicationResponse;
 import com.shiftflow.application.entity.Application;
 import com.shiftflow.application.entity.ApplicationStatus;
 import com.shiftflow.application.repository.ApplicationRepository;
+import com.shiftflow.global.exception.ResourceNotFoundException;
+import com.shiftflow.penalty.entity.Penalty;
+import com.shiftflow.penalty.repository.PenaltyRepository;
 import com.shiftflow.shift.entity.Shift;
 import com.shiftflow.shift.entity.ShiftStatus;
 import com.shiftflow.shift.service.ShiftService;
@@ -23,6 +26,7 @@ import lombok.RequiredArgsConstructor;
 public class ApplicationService {
 
     private final ApplicationRepository applicationRepository;
+    private final PenaltyRepository penaltyRepository;
     private final UserService userService;
     private final ShiftService shiftService;
 
@@ -48,5 +52,36 @@ public class ApplicationService {
                 .build();
 
         return ApplicationResponse.from(applicationRepository.save(application));
+    }
+
+    // FSD-3.2.1
+    @Transactional
+    public void cancel(Long userId, Long applicationId) {
+        Application application = applicationRepository.findById(applicationId)
+                .orElseThrow(() -> new ResourceNotFoundException("존재하지 않는 신청입니다."));
+
+        if (!application.getUser().getId().equals(userId)) {
+            throw new IllegalStateException("본인의 신청만 취소할 수 있습니다.");
+        }
+
+        ApplicationStatus previousStatus = application.getStatus();
+        if (previousStatus != ApplicationStatus.PENDING && previousStatus != ApplicationStatus.APPROVED) {
+            throw new IllegalStateException("취소할 수 없는 상태입니다.");
+        }
+
+        application.cancel();
+
+        Penalty penalty = previousStatus == ApplicationStatus.PENDING
+                ? Penalty.forCancelBeforeConfirm(application.getUser(), application.getShift())
+                : Penalty.forCancelAfterConfirm(application.getUser(), application.getShift());
+        penaltyRepository.save(penalty);
+    }
+
+    // FSD-3.3.1
+    @Transactional(readOnly = true)
+    public List<ApplicationResponse> getMyApplications(Long userId) {
+        return applicationRepository.findAllByUserId(userId).stream()
+                .map(ApplicationResponse::from)
+                .toList();
     }
 }

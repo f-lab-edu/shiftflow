@@ -65,7 +65,7 @@ public class Penalty extends BaseEntity {
                 .user(user)
                 .shift(shift)
                 .type(PenaltyType.CANCEL_AFTER_CONFIRM)
-                .score(-30)
+                .score(-50)
                 .build();
     }
 
