@@ -1,11 +1,17 @@
 package com.shiftflow.application.service;
 
+import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +37,9 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class ApplicationService {
 
+    private static final int WEEKLY_APPLICATION_LIMIT = 6;
+    private static final int CONSECUTIVE_DAYS_LIMIT = 10;
+
     private final ApplicationRepository applicationRepository;
     private final PenaltyRepository penaltyRepository;
     private final UserService userService;
@@ -43,6 +52,10 @@ public class ApplicationService {
 
         List<Shift> shifts = new ArrayList<>();
         Set<Long> requestedShiftIds = new HashSet<>();
+        // BR-07: 아직 저장되지 않은 이번 배치 내 신청 건을 주(週) 시작일 기준으로 임시 집계
+        Map<LocalDate, Long> weekStartCounts = new HashMap<>();
+        // BR-08: 이번 배치에서 이미 검증을 통과한 근무일들을 누적 저장
+        Set<LocalDate> confirmedDatesInBatch = new HashSet<>();
 
         for (Long shiftId : request.shiftIds()) {
             Shift shift = shiftService.getShiftEntity(shiftId);
@@ -51,7 +64,8 @@ public class ApplicationService {
                 throw new IllegalStateException(formatShiftDate(shift) + " 근무가 신청 목록에 중복 포함되어 있습니다.");
             }
 
-            validateApplication(user, shift);
+            validateApplication(user, shift, weekStartCounts);
+            validateConsecutiveDays(user, shift.getShiftDate(), confirmedDatesInBatch);
             shifts.add(shift);
         }
 
@@ -64,7 +78,7 @@ public class ApplicationService {
                 .toList();
     }
 
-    private void validateApplication(User user, Shift shift) {
+    private void validateApplication(User user, Shift shift, Map<LocalDate, Long> weekStartCounts) {
         // 모집상태검사
         if (shift.getStatus() != ShiftStatus.OPEN) {
             throw new IllegalStateException(formatShiftDate(shift) + " 근무는 이미 마감되었습니다.");
@@ -87,10 +101,53 @@ public class ApplicationService {
         if (hasCancelHistory) {
             throw new IllegalStateException(formatShiftDate(shift) + " 근무는 취소 이력이 있어 동일 조건으로 재신청할 수 없습니다.");
         }
+
+        // 주 6일 제한 검사 (BR-07): 일요일 시작 ~ 토요일 끝
+        LocalDate weekStart = shift.getShiftDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
+        LocalDate weekEnd = shift.getShiftDate().with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY));
+
+        long savedCount = applicationRepository.countByUserIdAndShift_ShiftDateBetweenAndStatusIn(
+                user.getId(), weekStart, weekEnd, List.of(ApplicationStatus.PENDING, ApplicationStatus.APPROVED));
+        long pendingInBatchCount = weekStartCounts.getOrDefault(weekStart, 0L);
+
+        if (savedCount + pendingInBatchCount >= WEEKLY_APPLICATION_LIMIT) {
+            throw new IllegalStateException(formatShiftDate(shift) + " 근무는 주 6일을 초과하여 신청할 수 없습니다.");
+        }
+
+        weekStartCounts.merge(weekStart, 1L, Long::sum);
+    }
+
+    // 연속 10일 제한 검사 (BR-08): targetDate로부터 최근 14일 내 신청 이력 + 이번 배치 내 이력을 합쳐
+    // targetDate를 마지막 날로 했을 때의 연속 근무일수를 계산한다.
+    private void validateConsecutiveDays(User user, LocalDate targetDate, Set<LocalDate> confirmedDatesInBatch) {
+        List<LocalDate> dbDates = applicationRepository.findShiftDateByUserIdAndShift_ShiftDateBetweenAndStatusIn(
+                user.getId(), targetDate.minusDays(13), targetDate,
+                List.of(ApplicationStatus.PENDING, ApplicationStatus.APPROVED));
+
+        TreeSet<LocalDate> confirmedDates = new TreeSet<>(dbDates);
+        confirmedDates.addAll(confirmedDatesInBatch);
+        confirmedDates.add(targetDate);
+
+        int consecutiveDays = 0;
+        LocalDate cursor = targetDate;
+        while (confirmedDates.contains(cursor)) {
+            consecutiveDays++;
+            cursor = cursor.minusDays(1);
+        }
+
+        if (consecutiveDays > CONSECUTIVE_DAYS_LIMIT) {
+            throw new IllegalStateException(formatDate(targetDate) + " 근무는 연속 10일을 초과하여 신청할 수 없습니다.");
+        }
+
+        confirmedDatesInBatch.add(targetDate);
     }
 
     private static String formatShiftDate(Shift shift) {
-        return shift.getShiftDate().format(DateTimeFormatter.ofPattern("M월 d일", Locale.KOREA));
+        return formatDate(shift.getShiftDate());
+    }
+
+    private static String formatDate(LocalDate date) {
+        return date.format(DateTimeFormatter.ofPattern("M월 d일", Locale.KOREA));
     }
 
     // FSD-3.2.1
