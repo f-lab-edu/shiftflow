@@ -1,7 +1,9 @@
 package com.shiftflow.application.service;
 
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
@@ -39,6 +41,7 @@ public class ApplicationService {
 
     private static final int WEEKLY_APPLICATION_LIMIT = 6;
     private static final int CONSECUTIVE_DAYS_LIMIT = 10;
+    private static final int REST_HOURS_LIMIT = 11;
 
     private final ApplicationRepository applicationRepository;
     private final PenaltyRepository penaltyRepository;
@@ -56,6 +59,8 @@ public class ApplicationService {
         Map<LocalDate, Long> weekStartCounts = new HashMap<>();
         // BR-08: 이번 배치에서 이미 검증을 통과한 근무일들을 누적 저장
         Set<LocalDate> confirmedDatesInBatch = new HashSet<>();
+        // BR-09: 이번 배치에서 이미 검증을 통과한 Shift들을 누적 저장
+        List<Shift> confirmedShiftsInBatch = new ArrayList<>();
 
         for (Long shiftId : request.shiftIds()) {
             Shift shift = shiftService.getShiftEntity(shiftId);
@@ -66,6 +71,7 @@ public class ApplicationService {
 
             validateApplication(user, shift, weekStartCounts);
             validateConsecutiveDays(user, shift.getShiftDate(), confirmedDatesInBatch);
+            validateRestTime(user, shift, confirmedShiftsInBatch);
             shifts.add(shift);
         }
 
@@ -140,6 +146,54 @@ public class ApplicationService {
         }
 
         confirmedDatesInBatch.add(targetDate);
+    }
+
+    // 11시간 휴식 제한 검사 (BR-09): 신청하려는 근무의 전후 근접 근무들과 겹치거나
+    // 사이 간격이 11시간 미만이면 위반으로 판단한다.
+    private void validateRestTime(User user, Shift newShift, List<Shift> confirmedShiftsInBatch) {
+        TimeRange newRange = calculateActualStartEnd(newShift);
+
+        List<Shift> dbShifts = applicationRepository.findShiftsByUserIdAndShift_ShiftDateBetweenAndStatusIn(
+                user.getId(), newShift.getShiftDate().minusDays(1), newShift.getShiftDate().plusDays(1),
+                List.of(ApplicationStatus.PENDING, ApplicationStatus.APPROVED));
+
+        List<Shift> candidateShifts = new ArrayList<>(dbShifts);
+        candidateShifts.addAll(confirmedShiftsInBatch);
+
+        for (Shift existingShift : candidateShifts) {
+            TimeRange existingRange = calculateActualStartEnd(existingShift);
+
+            boolean overlaps = newRange.start().isBefore(existingRange.end())
+                    && existingRange.start().isBefore(newRange.end());
+
+            Duration gapAfterExisting = Duration.between(existingRange.end(), newRange.start());
+            Duration gapAfterNew = Duration.between(newRange.end(), existingRange.start());
+
+            boolean insufficientRest =
+                    (!gapAfterExisting.isNegative() && gapAfterExisting.toHours() < REST_HOURS_LIMIT)
+                            || (!gapAfterNew.isNegative() && gapAfterNew.toHours() < REST_HOURS_LIMIT);
+
+            if (overlaps || insufficientRest) {
+                throw new IllegalStateException(
+                        formatShiftDate(newShift) + " 근무는 기존 근무와 11시간 이내이거나 시간이 겹쳐 신청할 수 없습니다.");
+            }
+        }
+
+        confirmedShiftsInBatch.add(newShift);
+    }
+
+    // 자정을 넘는 근무(예: 22:00~06:00)의 실제 시작/종료 시각을 계산한다.
+    private static TimeRange calculateActualStartEnd(Shift shift) {
+        LocalDateTime start = LocalDateTime.of(shift.getShiftDate(), shift.getStartTime());
+        LocalDate endDate = shift.getEndTime().isBefore(shift.getStartTime())
+                ? shift.getShiftDate().plusDays(1)
+                : shift.getShiftDate();
+        LocalDateTime end = LocalDateTime.of(endDate, shift.getEndTime());
+
+        return new TimeRange(start, end);
+    }
+
+    private record TimeRange(LocalDateTime start, LocalDateTime end) {
     }
 
     private static String formatShiftDate(Shift shift) {

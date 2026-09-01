@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 
 import com.shiftflow.application.entity.Application;
 import com.shiftflow.application.entity.ApplicationStatus;
+import com.shiftflow.shift.entity.Shift;
 
 public interface ApplicationRepository extends JpaRepository<Application, Long> {
 
@@ -26,6 +27,14 @@ public interface ApplicationRepository extends JpaRepository<Application, Long> 
             + "WHERE a.user.id = :userId AND a.shift.shiftDate BETWEEN :startDate AND :endDate "
             + "AND a.status IN :statuses")
     List<LocalDate> findShiftDateByUserIdAndShift_ShiftDateBetweenAndStatusIn(
+            @Param("userId") Long userId, @Param("startDate") LocalDate startDate,
+            @Param("endDate") LocalDate endDate, @Param("statuses") List<ApplicationStatus> statuses);
+
+    // BR-09: 11시간 휴식 제한 검증용 - 기간 내 신청된 Shift 목록 조회
+    @Query("SELECT a.shift FROM Application a "
+            + "WHERE a.user.id = :userId AND a.shift.shiftDate BETWEEN :startDate AND :endDate "
+            + "AND a.status IN :statuses")
+    List<Shift> findShiftsByUserIdAndShift_ShiftDateBetweenAndStatusIn(
             @Param("userId") Long userId, @Param("startDate") LocalDate startDate,
             @Param("endDate") LocalDate endDate, @Param("statuses") List<ApplicationStatus> statuses);
 }
