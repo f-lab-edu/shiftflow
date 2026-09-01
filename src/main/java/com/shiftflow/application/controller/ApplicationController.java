@@ -1,6 +1,5 @@
 package com.shiftflow.application.controller;
 
-import java.net.URI;
 import java.util.List;
 
 import org.springframework.http.HttpStatus;
@@ -29,13 +28,11 @@ public class ApplicationController {
     private final ApplicationService applicationService;
 
     @PostMapping
-    public ResponseEntity<ApplicationResponse> apply(@Valid @RequestBody ApplicationCreateRequest request) {
+    public ResponseEntity<List<ApplicationResponse>> apply(@Valid @RequestBody ApplicationCreateRequest request) {
         Long userId = getCurrentUserId();
-        ApplicationResponse response = applicationService.apply(userId, request);
+        List<ApplicationResponse> responses = applicationService.apply(userId, request);
 
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .location(URI.create("/api/applications/" + response.id()))
-                .body(response);
+        return ResponseEntity.status(HttpStatus.CREATED).body(responses);
     }
 
     @DeleteMapping("/{id}")
